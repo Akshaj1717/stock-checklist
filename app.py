@@ -5,6 +5,7 @@ from backtest import annualized_returns, run_200dma_backtest, compare_to_benchma
 import pandas as pd
 import numpy as np
 import altair as alt
+from risk import annual_volatility, pullback_profile
 
 BENCHMARKS = {
     "VOO": "S&P 500: the 500 biggest US companies",
@@ -49,7 +50,7 @@ if symbol:
         st.error(f"No data found for {symbol}. Check the symbol.")
         st.stop()
 
-    tab1, tab2, tab3 = st.tabs(["Checklist", "Returns", "Backtest"])
+    tab1, tab2, tab_risk, tab3 = st.tabs(["Checklist", "Returns", "Risk", "Backtest"])
     with tab1:
         st.subheader(info.get("longName", symbol))
         st.line_chart(hist["Close"])
@@ -195,7 +196,48 @@ if symbol:
             st.altair_chart(chart + invested_line, use_container_width=True)
             st.caption("Red dashed line = what you put in. Bars left of it lost money.")
 
+    with tab_risk:
+        full_r = load_full_history(symbol)
+        bench_r = load_full_history(bench)
 
+        # 1. How bumpy?
+        st.subheader("How bumpy is it?")
+        vol = annual_volatility(full_r)
+        bench_vol = annual_volatility(bench_r)
+
+        v1, v2 = st.columns(2)
+        v1.metric(f"{symbol} typical yearly swing", f"±{vol:.0%}")
+        v2.metric(f"{bench} typical yearly swing", f"±{bench_vol:.0%}")
+        st.write(f"In a typical year, {symbol} moves about **{vol:.0%} up or down** "
+                 f"from where it started. {bench} moves about {bench_vol:.0%}.")
+        with st.expander("Show the math"):
+            st.write("Standard deviation of daily returns over the last 3 years, × √252 "
+                     "(trading days in a year). About 2 out of 3 years land within this range.")
+
+        # 2. Is this drop normal?
+        st.divider()
+        st.subheader("Is the current drop normal for this stock?")
+        prof = pullback_profile(full_r)
+
+        p1, p2, p3, p4 = st.columns(4)
+        p1.metric("Right now", f"{prof['current']:.0%}", help="Below its highest price so far.")
+        p2.metric("Typical", f"{prof['typical']:.0%}", help="Half of days were closer to the high.")
+        p3.metric("Normal limit", f"{prof['normal_limit']:.0%}",
+                  help="90% of days were close to the high than this.")
+        p4.metric("Worst", f"{prof['worst']:.0%}")
+
+        dd_df = prof["series"].rename("Below high").reset_index()
+        dd_df.columns = ["Date", "Below high"]
+        area = alt.Chart(dd_df).mark_area(opacity=0.5).encode(
+            x=alt.X("Date:T", axis=alt.Axis(format="%Y")),
+            y=alt.Y("Below high:Q", axis=alt.Axis(format=".0%")),
+        )
+        limit = alt.Chart(pd.DataFrame({"y": [prof["normal_limit"]]})).mark_rule(
+            color="orange", strokeDash=[4, 4]).encode(y="y:Q")
+        st.altair_chart(area + limit, use_container_width=True)
+        st.caption("How far below its previous high it was each day over the last 10 years. "
+                   "Orange dashed line = normal limit. Dips below it are unusual for this stock.")
+        
 
     with tab3:
         st.write("**Rule:** only own it while the price is above its 200-day average; otherwise hold cash.")
